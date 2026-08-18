@@ -2041,10 +2041,12 @@ class MagneticBearingElement(BearingElement):
     def __init__(
         self,
         n,
-        g0,
-        i0,
-        ag,
-        nw,
+        g0=None,
+        i0=None,
+        ag=None,
+        nw=None,
+        ks=None,
+        ki=None,
         frequency=None,
         alpha=0.39269908,
         k_amp=1,
@@ -2061,10 +2063,17 @@ class MagneticBearingElement(BearingElement):
         color="#355d7a",
         **kwargs,
     ):
-        self.g0 = is_scalar(g0, "g0")
-        self.i0 = is_scalar_or_list(i0, 2, "i0")
-        self.ag = is_scalar(ag, "ag")
-        self.nw = is_scalar(nw, "nw")
+        # If ks and ki are supplied, the magnetic geometry is unnecessary.
+        if ks is None or ki is None:
+            self.g0 = is_scalar(g0, "g0")
+            self.i0 = is_scalar_or_list(i0, 2, "i0")
+            self.ag = is_scalar(ag, "ag")
+            self.nw = is_scalar(nw, "nw")
+        else:
+            self.g0 = g0
+            self.i0 = i0
+            self.ag = ag
+            self.nw = nw
         self.alpha = is_scalar(alpha, "alpha")
         self.kp_pid = is_scalar(kp_pid, "kp_pid")
         self.kd_pid = is_scalar(kd_pid, "kd_pid")
@@ -2101,30 +2110,32 @@ class MagneticBearingElement(BearingElement):
         # From: "Magnetic Bearings. Theory, Design, and Application to Rotating Machinery"
         # Authors: Gerhard Schweitzer and Eric H. Maslen
         # Page: 343
-        ks = (
-            -4.0
-            * self.i0**2.0
-            * np.cos(self.alpha)
-            * 4.0
-            * np.pi
-            * 1e-7
-            * self.nw**2.0
-            * self.ag
-            / (4.0 * self.g0**3)
-        )
+        # Use user-supplied ks and ki if provided.
+        if ks is None or ki is None:
 
-        ki = (
-            4.0
-            * self.i0
-            * np.cos(self.alpha)
-            * 4.0
-            * np.pi
-            * 1e-7
-            * self.nw**2.0
-            * self.ag
-            / (4.0 * self.g0**2)
-        )
+            ks = (
+                -4.0
+                * self.i0**2.0
+                * np.cos(self.alpha)
+                * 4.0
+                * np.pi
+                * 1e-7
+                * self.nw**2.0
+                * self.ag
+                / (4.0 * self.g0**3)
+            )
 
+            ki = (
+                4.0
+                * self.i0
+                * np.cos(self.alpha)
+                * 4.0
+                * np.pi
+                * 1e-7
+                * self.nw**2.0
+                * self.ag
+                / (4.0 * self.g0**2)
+            )
         self.ks = ks
         self.ki = ki
 
