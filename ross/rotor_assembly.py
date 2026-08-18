@@ -2115,6 +2115,7 @@ class Rotor(object):
         self,
         speed,
         t_max,
+        rotor,
         dt,
         disturbance_amplitude=10e-6,
         disturbance_min_frequency=0.001,
@@ -2214,8 +2215,11 @@ class Rotor(object):
             raise ValueError("`amb_tags` must be a list of strings.")
 
         t = np.arange(0, t_max, dt)
-        f = np.zeros((len(t), self.ndof))
+        
+        # External mechanical forces
+        F = np.zeros((len(t), self.ndof))
 
+        # Select magnetic bearings
         all_magnetic_bearings = [
             brg
             for brg in self.bearing_elements
@@ -2224,12 +2228,19 @@ class Rotor(object):
 
         if amb_tags is not None and len(amb_tags) > 0:
             magnetic_bearings = [
-                amb for amb in all_magnetic_bearings if amb.tag in amb_tags
+                amb for amb in all_magnetic_bearings 
+                if amb.tag in amb_tags
             ]
+
             if len(magnetic_bearings) == 0:
-                raise RuntimeError("No Magnetic Bearing with the given tag was found.")
+                raise RuntimeError(
+                    "No Magnetic Bearing with the given tag was found."
+                )
         else:
             magnetic_bearings = all_magnetic_bearings
+
+        print("all_magnetic_bearings:", [amb.tag for amb in all_magnetic_bearings])
+        print("magnetic_bearings:", [amb.tag for amb in magnetic_bearings])
 
         sensitivity_compute_dofs = {
             magnetic_bearing.tag: {
@@ -2240,13 +2251,10 @@ class Rotor(object):
         }
 
         sensitivity_data = {
-            magnetic_bearing.tag: {
-                "x": {},
-                "y": {},
-            }
+            magnetic_bearing.tag: {"x": {}, "y": {}}
             for magnetic_bearing in magnetic_bearings
         }
-
+        print("Initial sensitivity_data:", sensitivity_data.keys())
         chirp_signal = disturbance_amplitude * chirp(
             t,
             f0=disturbance_min_frequency,
@@ -2256,43 +2264,42 @@ class Rotor(object):
             phi=-90,
         )
 
-        progress_interval = t_max / 25 if verbose >= 1 else None
+        # Map AMB tag -> controller index
+        amb_index = {
+            amb.tag: i for i, amb in enumerate(magnetic_bearings)
+        }
 
-        bearings_by_tag = {bearing.tag: bearing for bearing in magnetic_bearings}
+        for amb_tag in sensitivity_compute_dofs:
 
-        for amb_tag in sensitivity_compute_dofs.keys():
-            for axis in sensitivity_compute_dofs[amb_tag].keys():
-                sensitivity_result_values = {}
+            idx = amb_index[amb_tag]
 
-                bearing = bearings_by_tag[amb_tag]
-                sensor_angle = bearing.sensors_axis_rotation
+            for axis in ("x", "y"):
 
-                if progress_interval is not None:
-                    self.run_time_response(
-                        speed,
-                        f,
-                        t,
-                        progress_interval=progress_interval,
-                        method="newmark",
-                        sensitivity_disturbance=chirp_signal,
-                        sensitivity_result_values=sensitivity_result_values,
-                        sensitivity_compute_dof=sensitivity_compute_dofs[amb_tag][axis],
-                        sensor_angle=sensor_angle,
-                    )
-                else:
-                    self.run_time_response(
-                        speed,
-                        f,
-                        t,
-                        method="newmark",
-                        sensitivity_disturbance=chirp_signal,
-                        sensitivity_result_values=sensitivity_result_values,
-                        sensitivity_compute_dof=sensitivity_compute_dofs[amb_tag][axis],
-                        sensor_angle=sensor_angle,
-                    )
+                # Disturbance vector expected by AmbTimeResponse
+                d_v = np.zeros((len(t), 2 * len(magnetic_bearings)))
 
-                sensitivity_data[amb_tag][axis] = dict(sensitivity_result_values)
+                channel = 2 * idx if axis == "x" else 2 * idx + 1
+                d_v[:, channel] = chirp_signal
 
+                sim = AmbTimeResponse(
+                    rotor=self,
+                    t=t,
+                    speed=speed,
+                    F=F,
+                    disturbance=d_v,
+                )
+
+                t_out, x, [x_amb, v_amb, F_x, F_v, I] = sim.run()
+
+                sensitivity_data[amb_tag][axis] = {
+                    "excitation_signal": chirp_signal,
+                    "disturbed_signal": x[
+                        :, sensitivity_compute_dofs[amb_tag][axis]
+                    ],
+                    "sensor_signal": v_amb[:, channel],
+                }
+
+        print("Final sensitivity_data:", sensitivity_data.keys())
         results = SensitivityResults(
             sensitivity_data=sensitivity_data,
             sensitivity_compute_dofs=sensitivity_compute_dofs,
